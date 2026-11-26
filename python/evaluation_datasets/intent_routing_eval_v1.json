@@ -1,0 +1,11 @@
+{
+  "version": "intent-routing-eval-v1",
+  "description": "Agent routing accuracy — requires a real LLM call (the Intent Classifier Agent), so this is only run via the live_llm-marked test, never in normal CI.",
+  "cases": [
+    { "id": "explain-1", "message": "What is a fraction?", "expected_intent": "explain_concept" },
+    { "id": "explain-2", "message": "Why is the sky blue?", "expected_intent": "explain_concept" },
+    { "id": "quiz-1", "message": "Can you make me a quiz about photosynthesis?", "expected_intent": "generate_quiz" },
+    { "id": "quiz-2", "message": "Create 5 practice questions on fractions.", "expected_intent": "generate_quiz" },
+    { "id": "unsupported-1", "message": "What's your favorite movie?", "expected_intent": "unsupported" }
+  ]
+}

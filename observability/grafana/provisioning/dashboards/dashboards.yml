@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: default
+    folder: ""
+    type: file
+    options:
+      # Deliberately NOT a subdirectory of this file's own mount (/etc/grafana/provisioning/dashboards,
+      # mounted read-only) — Docker can't create a second mountpoint nested inside a read-only bind mount.
+      # Mounted separately below instead; see docker-compose.yml.
+      path: /var/lib/grafana/dashboards-json

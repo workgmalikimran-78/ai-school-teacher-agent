@@ -1,0 +1,58 @@
+{
+  "version": "retrieval-eval-v1",
+  "description": "Self-contained RAG retrieval regression set: a small known corpus plus queries with expected document IDs, so context precision/recall can be computed deterministically (FakeEmbeddings — this evaluates retrieval/filtering *logic*, not real semantic embedding quality, which needs a live embeddings API key).",
+  "corpus": [
+    {
+      "document_id": "doc-math5-fractions",
+      "content": "A fraction represents a part of a whole number, written as numerator over denominator.",
+      "grade_level": "Grade 5",
+      "subject": "Math",
+      "source": "Grade 5 Math Textbook"
+    },
+    {
+      "document_id": "doc-math5-decimals",
+      "content": "A decimal is another way to represent a fraction using place value after a decimal point.",
+      "grade_level": "Grade 5",
+      "subject": "Math",
+      "source": "Grade 5 Math Textbook"
+    },
+    {
+      "document_id": "doc-science6-photosynthesis",
+      "content": "Photosynthesis is the process plants use to convert sunlight into chemical energy.",
+      "grade_level": "Grade 6",
+      "subject": "Science",
+      "source": "Grade 6 Science Textbook"
+    },
+    {
+      "document_id": "doc-math7-fractions-advanced",
+      "content": "Multiplying fractions requires multiplying numerators together and denominators together.",
+      "grade_level": "Grade 7",
+      "subject": "Math",
+      "source": "Grade 7 Math Textbook"
+    }
+  ],
+  "queries": [
+    {
+      "id": "q-fraction-grade5",
+      "query": "What is a fraction?",
+      "grade_level": "Grade 5",
+      "subject": "Math",
+      "expected_document_ids": ["doc-math5-fractions"]
+    },
+    {
+      "id": "q-photosynthesis-grade6",
+      "query": "What is photosynthesis?",
+      "grade_level": "Grade 6",
+      "subject": "Science",
+      "expected_document_ids": ["doc-science6-photosynthesis"]
+    },
+    {
+      "id": "q-fraction-grade5-excludes-grade7",
+      "query": "fractions",
+      "grade_level": "Grade 5",
+      "subject": "Math",
+      "expected_document_ids": ["doc-math5-fractions", "doc-math5-decimals"],
+      "must_not_include_document_ids": ["doc-math7-fractions-advanced"]
+    }
+  ]
+}
