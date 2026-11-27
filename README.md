@@ -15,7 +15,8 @@ The system has three parts:
 - **React frontend** (`frontend/`) — Vite + React + TypeScript + Tailwind. Lets a teacher register/log in and
   create, view, and delete multiple-choice quizzes for a given subject and grade level (Grade 1–12), either by
   hand or by asking the AI to draft a given number of questions on a topic first (still fully editable before
-  saving).
+  saving); export any quiz as a student-facing worksheet with no answer key; and upload approved curriculum
+  material for the AI tutor to retrieve and cite.
 
 See [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md) for why the stack is split this way, and
 [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md) for what's implemented so far.
@@ -57,6 +58,9 @@ AI-calling endpoints (require auth; proxy to the Python AI engine):
 - `POST /api/v1/quizzes/generate-questions` — `{"topic": "...", "gradeLevel": "Grade 5", "subject": "Math",
   "questionCount": 5}` → AI-drafted multiple-choice questions, in the same shape the quiz builder's manual
   question editor already uses (nothing is persisted — the teacher still has to review/edit and click "Save Quiz")
+- `POST /api/v1/knowledge/upload` — multipart (`file` + form fields `subject`, `gradeLevel`, and optional
+  `chapter`/`topic`/`curriculum`/`source`) upload of a `.txt` or `.pdf` curriculum document, proxied through to
+  the Python ingestion pipeline. Used by the Dashboard's "+ Upload Material" page
 
 Internal, service-to-service endpoint (not auth-gated by JWT; requires the `X-Internal-Api-Key` header instead —
 see "Guardrails, rate limiting, and auditing" below):

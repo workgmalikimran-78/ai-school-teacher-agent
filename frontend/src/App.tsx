@@ -8,6 +8,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { QuizDetailPage } from "./pages/QuizDetailPage";
 import { QuizPrintPage } from "./pages/QuizPrintPage";
 import { RegisterPage } from "./pages/RegisterPage";
+import { UploadMaterialPage } from "./pages/UploadMaterialPage";
 
 function App() {
   const { teacher } = useAuth();
@@ -47,6 +48,14 @@ function App() {
           element={
             <ProtectedRoute>
               <QuizPrintPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/materials/upload"
+          element={
+            <ProtectedRoute>
+              <UploadMaterialPage />
             </ProtectedRoute>
           }
         />

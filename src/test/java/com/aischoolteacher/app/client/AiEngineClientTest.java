@@ -7,11 +7,13 @@ import static org.springframework.test.web.client.response.MockRestResponseCreat
 
 import com.aischoolteacher.app.api.dto.GenerateQuestionsRequest;
 import com.aischoolteacher.app.api.dto.GenerateQuestionsResponse;
+import com.aischoolteacher.app.api.dto.KnowledgeUploadResponse;
 import com.aischoolteacher.app.api.dto.TeacherExplainRequest;
 import com.aischoolteacher.app.api.dto.TeacherExplanationResponse;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.client.MockRestServiceServer;
 import org.springframework.web.client.RestClient;
 
@@ -121,6 +123,41 @@ class AiEngineClientTest {
         assertThat(response.questions().get(0).questionText()).isEqualTo("What is 1/2 + 1/2?");
         assertThat(response.questions().get(0).options()).containsExactly("1", "2", "1/4");
         assertThat(response.questions().get(0).correctOptionIndex()).isZero();
+
+        server.verify();
+    }
+
+    @Test
+    void uploadDocument_deserializesTheRealAiEngineJsonShape() throws Exception {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://ai-engine:8000");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        AiEngineClient client = new AiEngineClient(builder.build());
+
+        String responseBody = """
+                {
+                  "document_id": "doc-123",
+                  "filename": "fractions.txt",
+                  "chunk_count": 4,
+                  "subject": "Math",
+                  "grade_level": "Grade 5"
+                }
+                """;
+
+        server.expect(requestTo("http://ai-engine:8000/api/v1/knowledge/upload"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(responseBody, MediaType.APPLICATION_JSON));
+
+        MockMultipartFile file =
+                new MockMultipartFile("file", "fractions.txt", "text/plain", "A fraction is...".getBytes());
+
+        KnowledgeUploadResponse response =
+                client.uploadDocument(file, "Math", "Grade 5", "Chapter 3", "Fractions", null, null);
+
+        assertThat(response.documentId()).isEqualTo("doc-123");
+        assertThat(response.filename()).isEqualTo("fractions.txt");
+        assertThat(response.chunkCount()).isEqualTo(4);
+        assertThat(response.subject()).isEqualTo("Math");
+        assertThat(response.gradeLevel()).isEqualTo("Grade 5");
 
         server.verify();
     }

@@ -212,7 +212,7 @@ phases (domain entities, auth) since it's independent of the AI engine's own pha
 | Data isolation verified: a teacher requesting another teacher's quiz gets `404`, not `403` (avoids confirming the quiz's existence) | Done — covered by `QuizWorkflowIntegrationTest` |
 | Java tests: `AuthControllerTest`, `QuizControllerTest`, `QuizWorkflowIntegrationTest` (full register→create→isolate flow against a real Testcontainers Postgres) | Done — 11/11 Java tests passing |
 | React frontend (`frontend/`): Vite + React 19 + TypeScript + Tailwind v4 + React Router + Axios | Done |
-| Frontend pages: Login, Register, Dashboard (list/delete quizzes), Create Quiz (dynamic MCQ builder), Quiz Detail (view with correct answers highlighted), Quiz Print/Export (student-facing worksheet, no answer key) | Done |
+| Frontend pages: Login, Register, Dashboard (list/delete quizzes), Create Quiz (dynamic MCQ builder), Quiz Detail (view with correct answers highlighted), Quiz Print/Export (student-facing worksheet, no answer key), Upload Curriculum Material (teacher-facing RAG document upload) | Done |
 | Frontend auth: JWT in `localStorage`, attached via an axios request interceptor, `ProtectedRoute` guards authenticated pages | Done |
 | Frontend Dockerfile (multi-stage: `npm run build` → nginx, with SPA fallback routing) + `frontend` service in `docker-compose.yml` | Done |
 | End-to-end verification: registered a teacher, created a quiz, and viewed it through the actual browser UI (both via Vite dev server and the dockerized nginx build) | Done — see verification log |
@@ -285,6 +285,21 @@ PDF. No backend changes — reuses the existing `GET /api/v1/quizzes/{id}` call.
 real AI-generated 5-question quiz was saved and opened in this view, confirmed no "Correct"/green-highlight
 markup present anywhere in the rendered output, and confirmed the navbar/controls carry the correct
 `print:hidden` class.
+
+**Curriculum material upload UI** (added at the user's request, after being pointed at the existing Python-only
+`/knowledge/upload` endpoint — resolves AD-20's "no Java proxy yet"): a new Java proxy,
+`POST /api/v1/knowledge/upload` (`KnowledgeController.java` + `AiEngineClient.uploadDocument`), and a new
+teacher-facing page, `/materials/upload` (`UploadMaterialPage.tsx`, linked from the Dashboard's new "+ Upload
+Material" button) — file picker (.txt/.pdf), subject, grade level, and optional chapter/topic/curriculum/source
+fields. Two real bugs found and fixed along the way: `MultipartBodyBuilder` crashed with
+`NoClassDefFoundError: org/reactivestreams/Publisher` (fixed by using a plain `LinkedMultiValueMap` instead —
+no WebFlux dependency needed), and a missing required form field returned a `500` instead of a `400`
+(`GlobalExceptionHandler` didn't yet handle `MissingServletRequestParameterException`/
+`MissingServletRequestPartException` — no prior endpoint used bare `@RequestParam`s). See AD-47. Verified live
+through the full Docker stack with a real teacher JWT: the multipart upload correctly reached Java → Python and
+failed with Python's genuine "missing OpenAI credentials" error (no real `OPENAI_API_KEY` in this
+environment) — the proxy plumbing itself is proven correct up to the point a real embeddings key would be
+needed. 28/28 Java tests passing (4 new).
 
 **Note on CORS + Spring Security:** the first CORS wiring attempt (a `WebMvcConfigurer`-based `CorsConfig`) didn't
 work once Spring Security was added — Security's filter chain intercepts the `OPTIONS` preflight request *before*

@@ -860,3 +860,39 @@ than one available in this sandboxed environment.
 Sources consulted for the Claude 5 temperature removal: [icereed/paperless-gpt#1003](https://github.com/icereed/paperless-gpt/issues/1003),
 [earendil-works/pi#7961](https://github.com/earendil-works/pi/pull/7961),
 [Bino5150/lumina#5](https://github.com/Bino5150/lumina/issues/5).
+
+## AD-47: Java proxy for `/knowledge/upload` — resolves AD-20's "not yet" with a plain `MultiValueMap`, not
+`MultipartBodyBuilder`
+
+**Decision:** Added `POST /api/v1/knowledge/upload` (`KnowledgeController.java`) and
+`AiEngineClient.uploadDocument(...)`, proxying teacher-uploaded curriculum documents through to Python's
+existing `/api/v1/knowledge/upload` (Phase 3). This resolves AD-20's deliberate Phase-3 scope cut ("no Java
+proxy yet") now that a teacher-facing UI needs it. `application.yml` also raises Spring's default multipart
+limits (1MB file / 10MB request) to 20MB/25MB (`KNOWLEDGE_UPLOAD_MAX_FILE_SIZE`/`_MAX_REQUEST_SIZE`) — the
+defaults are too small for a real curriculum PDF.
+
+**Why `LinkedMultiValueMap<String, Object>`, not `MultipartBodyBuilder`:** The first implementation used
+`org.springframework.http.client.MultipartBodyBuilder`, which seems like the obvious, modern choice — but it
+failed at runtime with `NoClassDefFoundError: org/reactivestreams/Publisher`. That class has `Publisher`-
+accepting overloads (for WebFlux/reactive request bodies) baked into its bytecode, which the JVM tries to
+resolve during class verification/loading even though this app never calls those specific overloads — and
+`reactive-streams` isn't on the classpath at all (this app has no WebFlux dependency, only synchronous
+`RestClient`). Found via a real test run, not guessed. The older, pre-reactive idiom — a plain
+`LinkedMultiValueMap<String, Object>` of `Resource`/`String` values, processed by Spring's
+`FormHttpMessageConverter` — has no such dependency and is what `RestTemplate`-era code has always used for
+multipart uploads.
+
+**A second bug found via the same test run**: a missing required `@RequestParam` (e.g. no `subject` field sent)
+produced a `500 "An unexpected error occurred"` instead of a `400` — `GlobalExceptionHandler`'s existing
+handlers covered `@RequestBody` validation failures (`MethodArgumentNotValidException`) but not
+`MissingServletRequestParameterException`/`MissingServletRequestPartException`, which no prior endpoint in this
+app had ever triggered (every other endpoint takes a JSON `@RequestBody`, not bare form `@RequestParam`s).
+Fixed by adding both to the existing exception-handling pattern.
+
+**Verification:** `KnowledgeControllerTest` (success, missing-auth, missing-subject-now-returns-400) and a new
+`AiEngineClientTest.uploadDocument_...` test (real-JSON-shape deserialization, same `MockRestServiceServer`
+pattern as every other client test). Live, through the full Docker stack with a real teacher JWT: the multipart
+request correctly reached Java → Python and failed with Python's genuine "missing OpenAI credentials" error
+(no real `OPENAI_API_KEY` in this environment) — proving the proxy plumbing itself is correct up to the point
+where a real embeddings key would be needed, consistent with every other AI feature's honesty notes in this
+project.
