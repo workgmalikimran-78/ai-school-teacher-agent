@@ -6,6 +6,7 @@ import { CreateQuizPage } from "./pages/CreateQuizPage";
 import { DashboardPage } from "./pages/DashboardPage";
 import { LoginPage } from "./pages/LoginPage";
 import { QuizDetailPage } from "./pages/QuizDetailPage";
+import { QuizPrintPage } from "./pages/QuizPrintPage";
 import { RegisterPage } from "./pages/RegisterPage";
 
 function App() {
@@ -38,6 +39,14 @@ function App() {
           element={
             <ProtectedRoute>
               <QuizDetailPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/quizzes/:quizId/print"
+          element={
+            <ProtectedRoute>
+              <QuizPrintPage />
             </ProtectedRoute>
           }
         />

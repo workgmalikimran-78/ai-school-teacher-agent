@@ -13,7 +13,9 @@ The system has three parts:
   grounded generation), MCP tool servers (`python/mcp_servers/`), and AI safety guardrails/evaluations. Called by
   the Java app over REST.
 - **React frontend** (`frontend/`) — Vite + React + TypeScript + Tailwind. Lets a teacher register/log in and
-  create, view, and delete multiple-choice quizzes for a given subject and grade level (Grade 1–12).
+  create, view, and delete multiple-choice quizzes for a given subject and grade level (Grade 1–12), either by
+  hand or by asking the AI to draft a given number of questions on a topic first (still fully editable before
+  saving).
 
 See [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md) for why the stack is split this way, and
 [`DEVELOPMENT_STATUS.md`](DEVELOPMENT_STATUS.md) for what's implemented so far.
@@ -49,9 +51,12 @@ Teacher auth and quiz endpoints:
 - `GET /api/v1/quizzes` / `GET /api/v1/quizzes/{id}` — list/view quizzes, scoped to the authenticated teacher
 - `PUT /api/v1/quizzes/{id}` / `DELETE /api/v1/quizzes/{id}` — update/delete, also scoped to the owning teacher
 
-AI tutoring endpoint (requires auth; proxies to the Python AI engine):
+AI-calling endpoints (require auth; proxy to the Python AI engine):
 - `POST /api/v1/teacher/explain` — `{"question": "...", "gradeLevel": "Grade 5", "subject": "Math"}` → a
   grade-appropriate explanation with key points and an optional follow-up question
+- `POST /api/v1/quizzes/generate-questions` — `{"topic": "...", "gradeLevel": "Grade 5", "subject": "Math",
+  "questionCount": 5}` → AI-drafted multiple-choice questions, in the same shape the quiz builder's manual
+  question editor already uses (nothing is persisted — the teacher still has to review/edit and click "Save Quiz")
 
 Internal, service-to-service endpoint (not auth-gated by JWT; requires the `X-Internal-Api-Key` header instead —
 see "Guardrails, rate limiting, and auditing" below):

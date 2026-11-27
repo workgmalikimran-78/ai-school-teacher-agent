@@ -40,7 +40,10 @@ management:
 ai-engine:
   base-url: ${AI_ENGINE_BASE_URL:http://localhost:8000}
   connect-timeout-ms: ${AI_ENGINE_CONNECT_TIMEOUT_MS:2000}
-  read-timeout-ms: ${AI_ENGINE_READ_TIMEOUT_MS:5000}
+  # 60s, not 5s: a real LLM call (teacher/explain, quiz/generate) can legitimately take longer than a
+  # health check, especially with the provider SDK's own retry/backoff on transient connection errors —
+  # found via real user testing against a live ANTHROPIC_API_KEY (AD-44).
+  read-timeout-ms: ${AI_ENGINE_READ_TIMEOUT_MS:60000}
 
 app:
   cors:

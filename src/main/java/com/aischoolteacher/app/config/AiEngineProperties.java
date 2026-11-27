@@ -13,7 +13,7 @@ public record AiEngineProperties(String baseUrl, int connectTimeoutMs, int readT
             connectTimeoutMs = 2000;
         }
         if (readTimeoutMs <= 0) {
-            readTimeoutMs = 5000;
+            readTimeoutMs = 60000;
         }
     }
 }

@@ -10,9 +10,12 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import com.aischoolteacher.app.api.dto.GenerateQuestionsResponse;
+import com.aischoolteacher.app.api.dto.GeneratedQuestion;
 import com.aischoolteacher.app.api.dto.QuizQuestionResponse;
 import com.aischoolteacher.app.api.dto.QuizResponse;
 import com.aischoolteacher.app.application.service.QuizService;
+import com.aischoolteacher.app.client.AiEngineClient;
 import com.aischoolteacher.app.domain.GradeLevel;
 import com.aischoolteacher.app.security.TeacherAuthenticationToken;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -39,6 +42,44 @@ class QuizControllerTest {
 
     @MockBean
     private QuizService quizService;
+
+    @MockBean
+    private AiEngineClient aiEngineClient;
+
+    @Test
+    void generateQuestions_returnsAiEngineClientResponse() throws Exception {
+        GenerateQuestionsResponse response = new GenerateQuestionsResponse(
+                "Fractions Quiz", List.of(new GeneratedQuestion("What is 1/2 + 1/2?", List.of("1", "2", "1/4"), 0)));
+
+        when(aiEngineClient.generateQuestions(any())).thenReturn(response);
+
+        String body = """
+                {"topic": "fractions", "gradeLevel": "Grade 5", "subject": "Math", "questionCount": 5}
+                """;
+
+        mockMvc.perform(post("/api/v1/quizzes/generate-questions")
+                        .with(authentication(new TeacherAuthenticationToken(TEACHER_ID)))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.suggestedTitle").value("Fractions Quiz"))
+                .andExpect(jsonPath("$.questions[0].questionText").value("What is 1/2 + 1/2?"));
+    }
+
+    @Test
+    void generateQuestions_rejectsMissingTopic() throws Exception {
+        String body = """
+                {"topic": "", "gradeLevel": "Grade 5", "subject": "Math", "questionCount": 5}
+                """;
+
+        mockMvc.perform(post("/api/v1/quizzes/generate-questions")
+                        .with(authentication(new TeacherAuthenticationToken(TEACHER_ID)))
+                        .with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+    }
 
     @Test
     void createQuiz_returnsCreatedQuiz() throws Exception {

@@ -5,6 +5,8 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
+import com.aischoolteacher.app.api.dto.GenerateQuestionsRequest;
+import com.aischoolteacher.app.api.dto.GenerateQuestionsResponse;
 import com.aischoolteacher.app.api.dto.TeacherExplainRequest;
 import com.aischoolteacher.app.api.dto.TeacherExplanationResponse;
 import org.junit.jupiter.api.Test;
@@ -85,5 +87,41 @@ class AiEngineClientTest {
                 client.explainConcept(new TeacherExplainRequest("What is gravity?", "Grade 4", "Science"));
 
         assertThat(response.citations()).isEmpty();
+    }
+
+    @Test
+    void generateQuestions_deserializesTheRealAiEngineJsonShape() {
+        RestClient.Builder builder = RestClient.builder().baseUrl("http://ai-engine:8000");
+        MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
+        AiEngineClient client = new AiEngineClient(builder.build());
+
+        String responseBody = """
+                {
+                  "title": "Fractions Quiz",
+                  "questions": [
+                    {
+                      "question_text": "What is 1/2 + 1/2?",
+                      "options": ["1", "2", "1/4"],
+                      "correct_option_index": 0,
+                      "topic": "Fractions"
+                    }
+                  ]
+                }
+                """;
+
+        server.expect(requestTo("http://ai-engine:8000/api/v1/quiz/generate"))
+                .andExpect(method(HttpMethod.POST))
+                .andRespond(withSuccess(responseBody, MediaType.APPLICATION_JSON));
+
+        GenerateQuestionsResponse response =
+                client.generateQuestions(new GenerateQuestionsRequest("fractions", "Grade 5", "Math", 5));
+
+        assertThat(response.suggestedTitle()).isEqualTo("Fractions Quiz");
+        assertThat(response.questions()).hasSize(1);
+        assertThat(response.questions().get(0).questionText()).isEqualTo("What is 1/2 + 1/2?");
+        assertThat(response.questions().get(0).options()).containsExactly("1", "2", "1/4");
+        assertThat(response.questions().get(0).correctOptionIndex()).isZero();
+
+        server.verify();
     }
 }

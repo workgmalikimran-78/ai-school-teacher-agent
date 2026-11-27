@@ -36,3 +36,23 @@ def test_get_chat_model_rejects_unsupported_provider():
 
     with pytest.raises(ValueError, match="Unsupported LLM provider"):
         get_chat_model(settings)
+
+
+def test_get_chat_model_omits_temperature_for_claude_5_family_models():
+    """Regression test for a real bug found via a live API call: Anthropic returns a 400
+    "`temperature` is deprecated for this model" error for the entire Claude 5 family — even the
+    configured default (0.3) — so it must not be sent at all for these models.
+    """
+    settings = Settings(_env_file=None, llm_provider="anthropic", llm_model="claude-sonnet-5")
+
+    model = get_chat_model(settings)
+
+    assert model.temperature is None
+
+
+def test_get_chat_model_still_sets_temperature_for_older_models():
+    settings = Settings(_env_file=None, llm_provider="anthropic", llm_model="claude-haiku-4-5-20251001")
+
+    model = get_chat_model(settings)
+
+    assert model.temperature == settings.llm_temperature

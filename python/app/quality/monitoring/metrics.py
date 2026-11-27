@@ -1,9 +1,8 @@
 import time
 
 from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, Counter, Histogram, generate_latest
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 registry = CollectorRegistry()
 
@@ -42,27 +41,45 @@ audit_events_total = Counter(
 )
 
 
-def _route_template(request: Request) -> str:
-    route = request.scope.get("route")
-    return route.path if route is not None else request.url.path
+def _route_template(scope: Scope) -> str:
+    route = scope.get("route")
+    return route.path if route is not None else scope["path"]
 
 
-class MetricsMiddleware(BaseHTTPMiddleware):
+class MetricsMiddleware:
     """Records request count/duration for every request. Deliberately implemented with `prometheus_client`
     directly rather than a third-party FastAPI instrumentator package — the app also needs its own custom
     counters (guardrail blocks, rate-limit rejections, audit outcomes), so there's no save in pulling in an
     extra abstraction just for the generic HTTP metrics on top of that.
+
+    Pure ASGI middleware, not `starlette.middleware.base.BaseHTTPMiddleware` — see
+    ARCHITECTURE_DECISIONS.md AD-43 (avoids a per-layer `anyio` task group that interacts badly with
+    exceptions originating deeper in the stack).
     """
 
-    async def dispatch(self, request: Request, call_next) -> Response:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
         start = time.perf_counter()
-        response = await call_next(request)
+        status_code = 500
+
+        async def send_wrapper(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+            await send(message)
+
+        await self.app(scope, receive, send_wrapper)
         duration = time.perf_counter() - start
 
-        route = _route_template(request)
-        http_requests_total.labels(method=request.method, route=route, status_code=response.status_code).inc()
-        http_request_duration_seconds.labels(method=request.method, route=route).observe(duration)
-        return response
+        route = _route_template(scope)
+        http_requests_total.labels(method=scope["method"], route=route, status_code=status_code).inc()
+        http_request_duration_seconds.labels(method=scope["method"], route=route).observe(duration)
 
 
 def render_metrics() -> Response:

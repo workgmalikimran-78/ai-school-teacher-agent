@@ -1,5 +1,11 @@
 import apiClient from "./client";
-import type { Quiz, QuizCreateRequest, QuizSummary } from "../types/quiz";
+import type {
+  GenerateQuestionsRequest,
+  GenerateQuestionsResponse,
+  Quiz,
+  QuizCreateRequest,
+  QuizSummary,
+} from "../types/quiz";
 
 export async function listQuizzes(): Promise<QuizSummary[]> {
   const { data } = await apiClient.get<QuizSummary[]>("/quizzes");
@@ -23,4 +29,11 @@ export async function updateQuiz(id: string, payload: QuizCreateRequest): Promis
 
 export async function deleteQuiz(id: string): Promise<void> {
   await apiClient.delete(`/quizzes/${id}`);
+}
+
+export async function generateQuizQuestions(
+  payload: GenerateQuestionsRequest,
+): Promise<GenerateQuestionsResponse> {
+  const { data } = await apiClient.post<GenerateQuestionsResponse>("/quizzes/generate-questions", payload);
+  return data;
 }

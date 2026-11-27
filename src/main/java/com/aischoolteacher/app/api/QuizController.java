@@ -1,9 +1,12 @@
 package com.aischoolteacher.app.api;
 
+import com.aischoolteacher.app.api.dto.GenerateQuestionsRequest;
+import com.aischoolteacher.app.api.dto.GenerateQuestionsResponse;
 import com.aischoolteacher.app.api.dto.QuizCreateRequest;
 import com.aischoolteacher.app.api.dto.QuizResponse;
 import com.aischoolteacher.app.api.dto.QuizSummaryResponse;
 import com.aischoolteacher.app.application.service.QuizService;
+import com.aischoolteacher.app.client.AiEngineClient;
 import com.aischoolteacher.app.domain.GradeLevel;
 import jakarta.validation.Valid;
 import java.util.List;
@@ -26,9 +29,16 @@ import org.springframework.web.bind.annotation.RestController;
 public class QuizController {
 
     private final QuizService quizService;
+    private final AiEngineClient aiEngineClient;
 
-    public QuizController(QuizService quizService) {
+    public QuizController(QuizService quizService, AiEngineClient aiEngineClient) {
         this.quizService = quizService;
+        this.aiEngineClient = aiEngineClient;
+    }
+
+    @PostMapping("/generate-questions")
+    public GenerateQuestionsResponse generateQuestions(@Valid @RequestBody GenerateQuestionsRequest request) {
+        return aiEngineClient.generateQuestions(request);
     }
 
     @PostMapping

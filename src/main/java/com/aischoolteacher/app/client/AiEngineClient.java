@@ -1,5 +1,8 @@
 package com.aischoolteacher.app.client;
 
+import com.aischoolteacher.app.api.dto.GenerateQuestionsRequest;
+import com.aischoolteacher.app.api.dto.GenerateQuestionsResponse;
+import com.aischoolteacher.app.api.dto.GeneratedQuestion;
 import com.aischoolteacher.app.api.dto.RagCitation;
 import com.aischoolteacher.app.api.dto.TeacherExplainRequest;
 import com.aischoolteacher.app.api.dto.TeacherExplanationResponse;
@@ -57,6 +60,27 @@ public class AiEngineClient {
         }
     }
 
+    public GenerateQuestionsResponse generateQuestions(GenerateQuestionsRequest request) {
+        String correlationId = MDC.get(CorrelationIdFilter.MDC_KEY);
+        try {
+            AiEngineQuizGenerationResponse response = aiEngineRestClient.post()
+                    .uri("/api/v1/quiz/generate")
+                    .header(CorrelationIdFilter.CORRELATION_ID_HEADER, correlationId)
+                    .body(new AiEngineGenerateQuizRequest(
+                            request.topic(), request.gradeLevel(), request.subject(), request.questionCount()))
+                    .retrieve()
+                    .body(AiEngineQuizGenerationResponse.class);
+
+            List<GeneratedQuestion> questions = response.questions().stream()
+                    .map(q -> new GeneratedQuestion(q.questionText(), q.options(), q.correctOptionIndex()))
+                    .toList();
+
+            return new GenerateQuestionsResponse(response.title(), questions);
+        } catch (RestClientException ex) {
+            throw new AiEngineUnavailableException("AI engine quiz generation request failed", ex);
+        }
+    }
+
     public record AiEngineHealth(String status, String service) {
     }
 
@@ -77,5 +101,22 @@ public class AiEngineClient {
             @JsonProperty("key_points") List<String> keyPoints,
             @JsonProperty("suggested_follow_up") String suggestedFollowUp,
             List<AiEngineRagCitation> citations) {
+    }
+
+    private record AiEngineGenerateQuizRequest(
+            String topic,
+            @JsonProperty("grade_level") String gradeLevel,
+            String subject,
+            @JsonProperty("question_count") Integer questionCount) {
+    }
+
+    private record AiEngineGeneratedQuizQuestion(
+            @JsonProperty("question_text") String questionText,
+            List<String> options,
+            @JsonProperty("correct_option_index") int correctOptionIndex,
+            String topic) {
+    }
+
+    private record AiEngineQuizGenerationResponse(String title, List<AiEngineGeneratedQuizQuestion> questions) {
     }
 }

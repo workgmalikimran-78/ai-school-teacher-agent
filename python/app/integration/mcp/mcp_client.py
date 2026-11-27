@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -15,8 +16,19 @@ async def mcp_stdio_session(command: str, args: list[str], cwd: str | None = Non
 
     Deliberately independent of the orchestration layer's agent implementations — a node calling
     `call_mcp_tool` has no idea whether the tool is backed by an LLM call, a database, or static logic.
+
+    Passes the full parent environment through explicitly (`env=os.environ.copy()`) rather than relying
+    on the MCP SDK's default: `StdioServerParameters` with no `env` falls back to
+    `get_default_environment()`, which only inherits a small, deliberate security allowlist
+    (`HOME`/`LOGNAME`/`PATH`/`SHELL`/`TERM`/`USER` on Linux) — a sensible default for connecting to
+    arbitrary *third-party* MCP servers, but wrong here: the spawned process is our own first-party
+    `mcp_servers/` code, running in the same trusted container, and needs the same `ANTHROPIC_API_KEY`/
+    `LLM_PROVIDER`/etc. the parent process has. Without this, every tool call that constructs its own LLM
+    client (e.g. `generate_quiz`) silently ran with none of that configuration — invisible until the first
+    time anyone exercised this path with a real provider API key configured, since a missing key and a
+    missing network path both surface as the same generic connection failure.
     """
-    params = StdioServerParameters(command=command, args=args, cwd=cwd)
+    params = StdioServerParameters(command=command, args=args, cwd=cwd, env=os.environ.copy())
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()

@@ -118,6 +118,8 @@ services:
       DB_USERNAME: ${DB_USERNAME:-ai_school_teacher}
       DB_PASSWORD: ${DB_PASSWORD:-changeme}
       AI_ENGINE_BASE_URL: http://ai-engine:8000
+      AI_ENGINE_CONNECT_TIMEOUT_MS: ${AI_ENGINE_CONNECT_TIMEOUT_MS:-2000}
+      AI_ENGINE_READ_TIMEOUT_MS: ${AI_ENGINE_READ_TIMEOUT_MS:-60000}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # HTTP OTLP endpoint (scheme + host:port, no path) — application.yml appends "/v1/traces". Tracing
       # is fire-and-forget; an unreachable jaeger degrades tracing only, never the app's own responses.

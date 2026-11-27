@@ -29,9 +29,10 @@ langgraph-checkpoint-sqlite==3.1.3
 # Observability (Phase 6)
 # opentelemetry-sdk and opentelemetry-exporter-otlp-proto-grpc were already present transitively (via
 # chromadb's own telemetry) — pinned explicitly here so tracing doesn't silently break if chromadb ever
-# drops that dependency.
+# drops that dependency. No opentelemetry-instrumentation-fastapi: fastapi>=0.165 ships its own native
+# request tracing, and layering the community instrumentor on top of it caused real problems — see
+# ARCHITECTURE_DECISIONS.md AD-42.
 prometheus-client==0.26.0
 opentelemetry-sdk==1.45.2
 opentelemetry-exporter-otlp-proto-grpc==1.45.2
-opentelemetry-instrumentation-fastapi==0.66b2
 opentelemetry-instrumentation-httpx==0.66b2

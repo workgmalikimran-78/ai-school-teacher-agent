@@ -1,9 +1,8 @@
 import time
 from collections import defaultdict, deque
 
-from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.requests import Request
 from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.quality.monitoring.metrics import rate_limit_rejections_total
 
@@ -42,19 +41,28 @@ class InMemoryRateLimiter:
         self._hits.clear()
 
 
-class RateLimitMiddleware(BaseHTTPMiddleware):
-    def __init__(self, app, limiter: InMemoryRateLimiter, protected_path_prefixes: tuple[str, ...]) -> None:
-        super().__init__(app)
+class RateLimitMiddleware:
+    """Pure ASGI middleware, not `starlette.middleware.base.BaseHTTPMiddleware` — see
+    ARCHITECTURE_DECISIONS.md AD-43 for why (avoids a per-layer `anyio` task group that interacts badly
+    with exceptions originating deeper in the stack, e.g. from the MCP client).
+    """
+
+    def __init__(self, app: ASGIApp, limiter: InMemoryRateLimiter, protected_path_prefixes: tuple[str, ...]) -> None:
+        self.app = app
         self._limiter = limiter
         self._protected_path_prefixes = protected_path_prefixes
 
-    async def dispatch(self, request: Request, call_next):
-        if request.url.path.startswith(self._protected_path_prefixes):
-            client_key = request.client.host if request.client else "unknown"
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"].startswith(self._protected_path_prefixes):
+            client = scope.get("client")
+            client_key = client[0] if client else "unknown"
             if not self._limiter.is_allowed(client_key):
                 rate_limit_rejections_total.inc()
-                return JSONResponse(
-                    status_code=429, content={"message": "Too many requests. Please slow down and try again shortly."}
+                response = JSONResponse(
+                    status_code=429,
+                    content={"message": "Too many requests. Please slow down and try again shortly."},
                 )
+                await response(scope, receive, send)
+                return
 
-        return await call_next(request)
+        await self.app(scope, receive, send)

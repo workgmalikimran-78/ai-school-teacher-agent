@@ -19,6 +19,7 @@ from app.quality.monitoring.tracing import configure_tracing
 
 settings = get_settings()
 configure_logging(settings.log_level)
+configure_tracing(settings)
 
 
 @asynccontextmanager
@@ -63,10 +64,3 @@ app.include_router(quiz_ai_router, prefix=settings.api_v1_prefix)
 @app.get("/metrics")
 def metrics():
     return render_metrics()
-
-
-# Instrumenting last (after routes/middleware exist) places the OTel ASGI middleware as the true outermost
-# layer — every other middleware above runs *inside* the request's server span, so `trace.get_current_span()`
-# is available to them (used for log/trace correlation — see app/quality/logging/structlog_config.py) and the
-# audit POST to Java (instrumented via httpx below) shows up as a child span of the same trace.
-configure_tracing(settings, app)

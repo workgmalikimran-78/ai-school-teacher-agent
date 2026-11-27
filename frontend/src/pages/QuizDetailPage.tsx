@@ -54,13 +54,21 @@ export function QuizDetailPage() {
           </p>
           {quiz.description && <p className="mt-2 text-sm text-slate-600">{quiz.description}</p>}
         </div>
-        <button
-          type="button"
-          onClick={handleDelete}
-          className="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
-        >
-          Delete quiz
-        </button>
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/quizzes/${quiz.id}/print`}
+            className="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100"
+          >
+            Export for students
+          </Link>
+          <button
+            type="button"
+            onClick={handleDelete}
+            className="rounded-md border border-red-200 px-3 py-1.5 text-sm font-medium text-red-600 hover:bg-red-50"
+          >
+            Delete quiz
+          </button>
+        </div>
       </div>
 
       <div className="mt-8 space-y-6">

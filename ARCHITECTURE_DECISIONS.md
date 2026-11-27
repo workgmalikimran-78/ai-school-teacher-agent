@@ -631,3 +631,232 @@ it).
 **How to apply:** Never nest a second bind mount's target path inside a first bind mount's target path when the
 first is `:ro`. Either mount both at non-overlapping top-level paths, or make the outer mount writable, or (as
 here) point the config file's own path reference at a sibling location instead of a child one.
+
+## AD-41: AI-generated questions populate the same editable list a teacher fills in by hand, not a separate preview
+
+**Decision:** `POST /api/v1/quizzes/generate-questions` (new Java endpoint, proxying to the existing Phase 4 Quiz
+Agent via Python's `/api/v1/quiz/generate`) returns plain, unpersisted question data in exactly the shape the
+Create Quiz page's question list already uses. The frontend drops the result straight into the same `questions`
+state the manual "+ Add question" flow edits — there is no separate "AI draft" view the teacher has to accept
+before it becomes editable.
+
+**Why:** The user's request was specifically that the app "ask number of questions and then generate questions
+itself" while looking at the manual quiz builder — the natural reading is that AI generation should be a
+faster way to *start* the same editable list, not a parallel feature with its own review/accept step. Reusing the
+exact `QuizQuestion` shape end-to-end (Python's `GeneratedQuizQuestion` → Java's `GeneratedQuestion` →
+`QuizQuestion` in the frontend) means zero new UI for displaying/editing generated questions was needed — the
+existing question-editing UI (add/remove options, change the correct answer, edit text) already works on them.
+
+**Consequence:** Generating replaces the current question list outright. Since that's destructive to any
+manually-typed content, the frontend asks for confirmation first if any question already has non-empty text —
+see `CreateQuizPage.tsx`'s `handleGenerate`. Nothing is persisted until the teacher clicks "Save Quiz", same as
+the fully-manual flow; a failed generation (no LLM key, guardrail block, network error) leaves the existing
+question list completely untouched, since the state update only happens after a successful response.
+
+**Consequence:** This endpoint is a thin proxy — Java does no persistence and doesn't scope anything to the
+authenticated teacher (there's nothing teacher-specific to scope; the generated questions aren't saved anywhere
+until the normal `POST /api/v1/quizzes` call). Authentication is still enforced by `SecurityConfig`'s default
+`anyRequest().authenticated()` rule, it's just not reflected in the controller method's parameters.
+
+## AD-42: Removed the community `opentelemetry-instrumentation-fastapi` package — `fastapi>=0.165` already
+instruments itself natively
+
+**Decision:** `app/quality/monitoring/tracing.py` no longer calls `FastAPIInstrumentor.instrument_app(app)`.
+`opentelemetry-instrumentation-fastapi` was removed from `requirements.txt` entirely. `configure_tracing()` now
+only builds the `TracerProvider`/OTLP exporter and instruments `httpx` (for outgoing calls); it no longer takes
+an `app` parameter at all.
+
+**Why:** Found via real user testing, not caught during Phase 6's own verification (which only ever exercised
+guardrail-*blocked* requests — see Phase 6's honesty note — never a request that reached deep application code
+and then genuinely failed). The user tried the new AI-quiz-generation feature and saw a scary
+`ExceptionGroup`/`create_collapsing_task_group` traceback in the AI engine's logs. Investigating it surfaced
+something neither Phase 6 nor any earlier phase had checked: `fastapi==0.165.0` (pinned back in Phase 4 for an
+unrelated MCP/starlette compatibility reason — AD-25) ships its **own built-in, native OpenTelemetry
+instrumentation**, enabled by default, that creates HTTP server spans from the same global `TracerProvider` and
+correctly extracts incoming W3C trace context — with zero extra code. Phase 6 added the community
+`opentelemetry-instrumentation-fastapi` package on top of this without knowing it was redundant, double-wrapping
+the ASGI app (confirmed by inspecting the actual stack trace: both `opentelemetry/instrumentation/fastapi` and
+`fastapi/telemetry/_asgi.py` appeared in it).
+
+**What this fix actually resolved:** Removing the community instrumentor eliminates one real, unnecessary layer
+of ASGI wrapping and one now-redundant dependency. Verified via Docker: traces still appear correctly in Jaeger
+after the change — in fact with *more* detail than before (FastAPI's native layer adds `fastapi.dependencies`/
+`fastapi.endpoint`/`fastapi.serialization` child spans for free), and the existing manual spans
+(`teacher_graph.invoke`, etc.) and log/trace correlation (`trace_id`/`span_id` in structlog output) both
+continued working identically, confirmed by matching an exact `trace_id` between a log line and its Jaeger trace.
+
+**What this fix did NOT resolve, and why that's the correct stopping point:** The `ExceptionGroup` log noise
+itself is a **separate, pre-existing issue, unrelated to Phase 6 or to this fix** — confirmed by reproducing the
+identical `create_collapsing_task_group`/`ExceptionGroup` crash log on `/teacher/explain`, a code path unchanged
+since Phase 2, and by reproducing the same signature in a minimal standalone FastAPI app with zero custom
+middleware and zero OpenTelemetry involved at all. The mechanism: when an unhandled exception reaches the
+registered catch-all `@app.exception_handler(Exception)`, Starlette correctly calls the handler and sends a
+clean response (confirmed: the client always receives the correct status code and JSON body, matching
+`AiEngineUnavailableException`'s clean `503` on the Java side) — but the pinned `starlette==1.10.0`/`anyio`
+combination *also* separately logs the full exception traceback at the ASGI level via uvicorn's own
+`run_asgi`, formatted as an `ExceptionGroup` because the original failure in this app's error paths
+(an `anyio.create_task_group()`-managed subprocess or connection failure, e.g. the MCP client's `stdio_client`
+or an LLM provider's connection error) is itself raised from inside a task group. This has evidently been
+happening on *every* LLM/MCP connection failure since Phase 2 — it was simply never noticed before because
+nobody had grepped the AI engine's raw Docker logs for `ExceptionGroup` specifically; every prior phase's
+"clean failure" verification checked the client-facing response only, which has always been correct.
+
+**Initial call to not fix the remaining noise further, and why that was revisited:** The first pass at this
+investigation concluded the remaining `ExceptionGroup` log noise was a Starlette/anyio internals interaction not
+worth the risk of touching, since the client-facing response was always correct regardless. Asked the user
+directly whether to invest in the deeper fix anyway (given they'd flagged this twice); they asked for it — see
+AD-43 for the actual fix and why it turned out to be cheaper and more conclusive than first estimated.
+
+## AD-43: Converted the three custom ASGI middlewares from `BaseHTTPMiddleware` to raw ASGI middleware
+
+**Decision:** `CorrelationIdMiddleware`, `RateLimitMiddleware`, and `MetricsMiddleware` no longer subclass
+`starlette.middleware.base.BaseHTTPMiddleware`. Each is now a plain ASGI middleware class implementing
+`__call__(self, scope, receive, send)` directly — intercepting the outgoing `send` callable to read the
+response status/inject a header, instead of using `BaseHTTPMiddleware`'s `dispatch(request, call_next)` pattern.
+
+**Why:** Root-caused the `ExceptionGroup`/`create_collapsing_task_group` log noise from AD-42 to
+`BaseHTTPMiddleware` itself: its `__call__` runs the downstream app inside an `anyio.create_task_group()`
+(`starlette/middleware/base.py`, via `starlette._utils.create_collapsing_task_group`) so that `call_next` and the
+middleware's own `dispatch` body can run concurrently. With three of these nested (our three middlewares, plus
+the `Starlette.ExceptionMiddleware`/`ServerErrorMiddleware` layers underneath), an exception originating from
+*another* task group deeper in the stack — e.g. the MCP client's `stdio_client`, or an LLM SDK's own connection
+retry logic — occasionally failed to collapse cleanly back into a single plain exception at every nesting level,
+and uvicorn's own ASGI-level exception logging printed the still-grouped result. This was confirmed empirically:
+a minimal standalone FastAPI app with zero custom middleware reproduced the identical signature, proving the
+*count* of `BaseHTTPMiddleware` layers wasn't strictly required to trigger it — but removing all of ours still
+eliminated it in this app, and is the one part of the interaction actually within this project's control. Pure
+ASGI middleware doesn't use `call_next`/task groups at all, so there's nothing for a downstream exception to
+interact with.
+
+**Result:** Verified via Docker — the exact same failure (an MCP connection error on `/api/v1/quiz/generate`)
+now logs a single, ordinary Python traceback (the same kind the Java side's `GlobalExceptionHandler` already
+logs for its own catch-all), with no `ExceptionGroup` wrapping at all. Confirmed zero behavior change for
+clients: correlation ID round-trips (explicit header preserved, one auto-generated when absent), rate limiting
+still returns `429` after the configured budget, metrics are still recorded with identical labels, and
+log/trace correlation (`request_id` + `trace_id`/`span_id` together in one structlog line) still works. All 117
+Python tests passed unmodified — the external contract of each middleware was fully preserved.
+
+**How to apply:** Default to pure ASGI middleware (`__call__(scope, receive, send)`) over `BaseHTTPMiddleware`
+for new middleware in this app, unless something specifically needs `BaseHTTPMiddleware`'s request/response
+object convenience (e.g. buffering and re-reading the request body) — that convenience is not free, and this is
+the second time in this project an `anyio`-task-group-based abstraction (the first was AD-26's MCP client fix)
+has produced confusing exception propagation under real failure conditions.
+
+## AD-44: Raised `AI_ENGINE_READ_TIMEOUT_MS`'s default from 5s to 60s, and wired it through Docker Compose
+
+**Decision:** The Java→Python `RestClient`'s read timeout default (`AiEngineProperties`, `application.yml`,
+`.env.example`) changed from `5000` to `60000`. `docker-compose.yml`'s `java-app` service now explicitly passes
+`AI_ENGINE_CONNECT_TIMEOUT_MS`/`AI_ENGINE_READ_TIMEOUT_MS` through — previously it did not pass either at all,
+so the Compose stack always silently used `application.yml`'s hardcoded fallback regardless of `.env`.
+
+**Why:** Found via real user testing with a genuine `ANTHROPIC_API_KEY` configured — the only environment in
+this entire project, across every phase, where a request has ever actually reached a live LLM provider rather
+than failing instantly on "no network path" (see AD-16 and every phase's honesty notes). The Anthropic SDK's own
+retry/backoff on a transient connection error (visible in the AI engine's logs as `Retrying request to
+.../v1/messages`) took longer than 5 seconds, so Java's `RestClient` gave up first with a `ResourceAccessException:
+Request timed out`, surfaced to the teacher as the same generic `AiEngineUnavailableException` message a genuine
+AI-engine-side failure produces — technically correct, but needlessly impatient for a request that was still
+legitimately in progress. This is the first time this specific gap was observable: every earlier phase's "clean
+failure" testing (AD-16, Phase 2-6 verification) only ever exercised the *instant*-failure path (no network at
+all), which never approaches any timeout at all, let alone a 5-second one.
+
+**Why 60s, not something per-endpoint:** All AI-calling endpoints share one `RestClient` bean/timeout
+(`RestClientConfig`) — splitting a shorter timeout for `/health` from a longer one for genuine LLM calls would
+need a second `RestClient` bean (and a decision about which endpoints use which), which is more complexity than
+the actual problem (nothing in this app currently needs a *fast* failure on a slow-but-working LLM call) justifies.
+60 seconds comfortably covers a real model round trip plus a couple of provider-side retries, while still bounding
+worst-case wait time to something a synchronous HTTP request can reasonably ask a teacher to wait for.
+
+**Consequence:** A genuinely hung or extremely slow AI engine now takes up to 60s to report `503` to the
+teacher, instead of 5s — an explicit, deliberate trade: slower failure reporting in the rare truly-broken case, in
+exchange for not cutting off slow-but-working real LLM calls. Revisit if a future endpoint (e.g. a cheap health
+check reused for liveness probes) needs to stay fast regardless of what else shares this client.
+
+## AD-45: MCP subprocess spawning now passes the full parent environment — the SDK's default silently
+dropped every LLM provider key since Phase 4
+
+**Decision:** `mcp_stdio_session` (`app/integration/mcp/mcp_client.py`) now constructs
+`StdioServerParameters(..., env=os.environ.copy())` explicitly, instead of omitting `env` entirely.
+
+**Why — the most significant bug found via the user's testing so far:** With `env` unset,
+`StdioServerParameters` falls back to the official `mcp` SDK's `get_default_environment()`, which
+**deliberately only inherits a small security allowlist** — on Linux, exactly `HOME`, `LOGNAME`, `PATH`,
+`SHELL`, `TERM`, `USER` (confirmed by reading the SDK's own source,
+`mcp.client.stdio.DEFAULT_INHERITED_ENV_VARS`). That default makes sense for connecting to an arbitrary
+*third-party* MCP server, where leaking the parent process's secrets would be a real risk. It is wrong here:
+the process being spawned is our own first-party code (`mcp_servers/quiz_management_server.py`), running in the
+same trusted container, and `get_chat_model()`/`get_settings()` inside that subprocess need the exact same
+`ANTHROPIC_API_KEY`/`LLM_PROVIDER`/etc. the parent `ai-engine` process already has. Without them, every MCP tool
+call that constructs its own LLM client (`generate_quiz`; `evaluate_assignment`'s feedback-generation path for
+wrong answers) has been running with **no API key and no provider configuration at all** since Phase 4 — this
+had been true in every verification this project has ever done, completely invisible, because a missing API key
+and a missing network path produce the same generic connection failure a guardrail/test can't tell apart without
+a real key to compare against.
+
+**Why this was only found now:** Every test and manual verification across Phases 4-6 ran without any real
+provider API key in the environment at all (see AD-16 and every phase's honesty notes) — so quiz generation
+"failing cleanly with a connection error" looked completely normal and expected, identical to how it would look
+whether or not the subprocess environment was correctly propagated. The bug only became observable the moment
+a user tested this feature with a genuine `ANTHROPIC_API_KEY` configured: the *parent* process could reach
+Anthropic's servers just fine (confirmed directly: `GET https://api.anthropic.com` from inside the `ai-engine`
+container returned a real `404`, not a connection error), but the MCP subprocess still failed, because the key
+never reached it.
+
+**How found:** Read the installed `mcp` package's own source (`StdioServerParameters.env`'s docstring points at
+`get_default_environment()`; that function's implementation shows the literal allowlist) rather than guessing —
+consistent with this project's established practice of verifying library behavior empirically instead of from
+assumption (see AD-13).
+
+**Verification:** Added `test_call_mcp_tool_passes_the_parent_processs_environment_to_the_subprocess`
+(`tests/integration/test_mcp_client.py`), using a new minimal test-only MCP server
+(`tests/fixtures/echo_env_mcp_server.py`) that echoes an environment variable's value back from inside the
+spawned subprocess — independent of any real LLM call, so it runs in CI/this sandboxed environment without a
+provider key. Confirmed failing (returns `""`) against the pre-fix code and passing against the fix. Full Python
+suite: 118 passed, 2 skipped (one new test, no regressions).
+
+**Consequence:** Passing the full environment is safe specifically *because* the subprocess is our own trusted,
+first-party code with a fixed, known set of tools — this reasoning would not apply to a hypothetical future MCP
+integration that spawns genuinely third-party server code, which should keep the SDK's restrictive default (or an
+explicit, narrow allowlist) instead.
+
+## AD-46: Omit `temperature` entirely for the Claude 5 model family — Anthropic removed the parameter, not just
+changed its default
+
+**Decision:** `app/ai/llm_factory.py` now checks the configured model name against a small, explicit
+`_MODELS_WITHOUT_TEMPERATURE_SUPPORT` set (`claude-sonnet-5`, `claude-sonnet-5-5`, `claude-opus-5`,
+`claude-fable-5`, `claude-fable-5-1`, `claude-mythos-5`) before passing `temperature` to `init_chat_model`,
+rather than always passing `settings.llm_temperature` unconditionally.
+
+**Why — found via the same live-API-key testing session as AD-44/AD-45, the fourth and final bug in that
+chain:** With the MCP environment-propagation bug (AD-45) fixed, quiz generation finally reached Anthropic's API
+for real — and Anthropic rejected the request outright with `400 invalid_request_error: "temperature" is
+deprecated for this model`. Confirmed via web research (not guessed — this is dated well past this model's
+training cutoff): Anthropic removed the sampling parameters (`temperature`/`top_p`/`top_k`) entirely for the
+whole Claude 5 generation (Opus 5, Sonnet 5, Fable 5.1, and their variants) — sending *any* value, including
+what this app considered its ordinary configured default (`LLM_TEMPERATURE=0.3`), triggers the error. Older
+models (Claude 4.5 and earlier, e.g. Haiku 4.5) are unaffected and still use the parameter normally. This is a
+real correctness bug in the project's own shipped defaults: `.env.example`'s own default `LLM_MODEL=claude-sonnet-5`
+was broken out of the box for anyone who plugged in a real `ANTHROPIC_API_KEY` — invisible for the entire
+project's history because this was the first time any environment had a working key and network path at once.
+
+**Why an explicit model-name set, not a regex or a try/retry-without-temperature fallback:** A regex risks
+false-positives/negatives against model names this project doesn't control the format of; a try/fail/retry
+approach doubles latency and round-trips on every affected model forever, for a condition that's actually
+static per model. An explicit set is the most predictable, most testable option, at the cost of needing a
+one-line update whenever Anthropic ships a new model with the same limitation (or lifts it) — an acceptable,
+low-frequency maintenance cost for a provider-specific quirk like this.
+
+**Verification:** `test_get_chat_model_omits_temperature_for_claude_5_family_models` and
+`test_get_chat_model_still_sets_temperature_for_older_models` (`tests/unit/test_llm_factory.py`) assert directly
+on the constructed `ChatAnthropic` instance's `.temperature` attribute (`None` vs. the configured value) —
+`init_chat_model` doesn't validate credentials or reach the network at construction time (AD-14), so this is
+fully unit-testable without a real key. Then verified live, for real, using the reporting user's own configured
+`ANTHROPIC_API_KEY`: `POST /api/v1/quiz/generate` for "fractions", Grade 5 returned a genuine, correct,
+LLM-generated multiple-choice quiz with a real `200` — **the first fully successful end-to-end LLM response in
+this project's entire history**, across every phase's "no live LLM call was possible" honesty notes (AD-16 and
+others). That caveat now has its first exception, specific to this flow, verified with the user's own key rather
+than one available in this sandboxed environment.
+
+Sources consulted for the Claude 5 temperature removal: [icereed/paperless-gpt#1003](https://github.com/icereed/paperless-gpt/issues/1003),
+[earendil-works/pi#7961](https://github.com/earendil-works/pi/pull/7961),
+[Bino5150/lumina#5](https://github.com/Bino5150/lumina/issues/5).

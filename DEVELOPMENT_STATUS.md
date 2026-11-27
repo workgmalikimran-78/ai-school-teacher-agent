@@ -212,10 +212,79 @@ phases (domain entities, auth) since it's independent of the AI engine's own pha
 | Data isolation verified: a teacher requesting another teacher's quiz gets `404`, not `403` (avoids confirming the quiz's existence) | Done — covered by `QuizWorkflowIntegrationTest` |
 | Java tests: `AuthControllerTest`, `QuizControllerTest`, `QuizWorkflowIntegrationTest` (full register→create→isolate flow against a real Testcontainers Postgres) | Done — 11/11 Java tests passing |
 | React frontend (`frontend/`): Vite + React 19 + TypeScript + Tailwind v4 + React Router + Axios | Done |
-| Frontend pages: Login, Register, Dashboard (list/delete quizzes), Create Quiz (dynamic MCQ builder), Quiz Detail (view with correct answers highlighted) | Done |
+| Frontend pages: Login, Register, Dashboard (list/delete quizzes), Create Quiz (dynamic MCQ builder), Quiz Detail (view with correct answers highlighted), Quiz Print/Export (student-facing worksheet, no answer key) | Done |
 | Frontend auth: JWT in `localStorage`, attached via an axios request interceptor, `ProtectedRoute` guards authenticated pages | Done |
 | Frontend Dockerfile (multi-stage: `npm run build` → nginx, with SPA fallback routing) + `frontend` service in `docker-compose.yml` | Done |
 | End-to-end verification: registered a teacher, created a quiz, and viewed it through the actual browser UI (both via Vite dev server and the dockerized nginx build) | Done — see verification log |
+| **AI-assisted question generation** (added after Phase 6, at the user's request while reviewing the quiz builder UI): `POST /api/v1/quizzes/generate-questions` — a new, auth-gated Java endpoint proxying to the Python AI engine's existing `/api/v1/quiz/generate` (Quiz Agent, Phase 4). The Create Quiz page gained a "Generate questions with AI" panel (topic + question count) that populates the same editable question list a teacher fills in by hand — not a separate read-only preview, so every generated question can still be edited or removed before saving | Done |
+| Destructive-replace guard: generating with AI replaces the current question list, so the frontend asks for confirmation first if any question already has manual content (text typed into a question or an option) | Done |
+| Java tests: `AiEngineClientTest` (real-JSON-shape deserialization, same `MockRestServiceServer` pattern as the teacher-explain client test) and `QuizControllerTest` (success + validation-rejection) — 24/24 Java tests passing | Done |
+| End-to-end verification through the full Docker stack and the actual browser UI: topic-required validation fires correctly; a genuine request reaches Java → Python → a clean `503` (no LLM key in this environment, same honesty note as every other AI feature) is correctly surfaced to the teacher without losing or corrupting the existing (empty) question list | Done |
+| **Five bugs found and fixed via the user's own live testing against a real `ANTHROPIC_API_KEY`, ending in the first genuinely successful end-to-end LLM call this entire project has ever made** — see the detailed list below the table | Done |
+
+**The five bugs below, all found only once a real provider API key was in play** — the first time in this
+entire project any request has reached a live LLM provider rather than failing instantly on "no network path at
+all" (see AD-16 and every phase's honesty notes — this is exactly the class of bug that kind of testing could
+never have surfaced):
+
+1. Removed the redundant/conflicting community `opentelemetry-instrumentation-fastapi` package —
+   `fastapi>=0.165` (pinned since Phase 4) already instruments itself natively, and layering a second
+   instrumentor on top double-wrapped the ASGI app. Tracing verified still fully working afterward, with
+   richer spans in Jaeger than before. See AD-42.
+2. Root-caused and fixed the resulting `ExceptionGroup`/`create_collapsing_task_group` log noise
+   (pre-existing since Phase 2, also reproduced on the untouched `/teacher/explain` path) by converting
+   `CorrelationIdMiddleware`, `RateLimitMiddleware`, and `MetricsMiddleware` from `BaseHTTPMiddleware` to
+   plain ASGI middleware. Verified via Docker: the identical failure now logs one ordinary traceback (no
+   `ExceptionGroup`), with correlation IDs, rate limiting, metrics, and log/trace correlation all confirmed
+   behaviorally unchanged. See AD-43.
+3. Raised the Java→Python `RestClient`'s read timeout default from 5s to 60s and wired it through
+   `docker-compose.yml` (which previously didn't pass it through to the container at all) — a real LLM call
+   with the provider SDK's own retry/backoff legitimately took longer than 5s, so Java gave up before
+   Python's in-progress (and ultimately network-successful) retry sequence could finish. See AD-44.
+4. The MCP subprocess (`quiz_management_server.py`) has never had access to `ANTHROPIC_API_KEY` or any LLM
+   provider configuration since Phase 4. `StdioServerParameters` with no explicit `env` falls back to the
+   `mcp` SDK's own security allowlist (just `HOME`/`LOGNAME`/`PATH`/`SHELL`/`TERM`/`USER` on Linux) —
+   correct for an arbitrary *third-party* MCP server, wrong for our own first-party one. Fixed by passing
+   `env=os.environ.copy()` explicitly. Added a regression test
+   (`test_call_mcp_tool_passes_the_parent_processs_environment_to_the_subprocess`) using a new minimal
+   test-only MCP server (`tests/fixtures/echo_env_mcp_server.py`) that proves env propagation without
+   needing a real LLM call. See AD-45.
+5. **The final bug, found only once bug 4 was fixed and a request finally reached Anthropic for real**:
+   Anthropic removed the `temperature` sampling parameter entirely for the whole Claude 5 model family
+   (Opus 5, Sonnet 5, Fable 5.1) — sending any value, including this app's configured default, returns a
+   `400`. This meant `.env.example`'s own default `LLM_MODEL=claude-sonnet-5` was broken out of the box for
+   any real deployment. Fixed in `app/ai/llm_factory.py` by omitting `temperature` for the affected model
+   names specifically (confirmed via web research, since this is dated well past this model's training
+   cutoff), with new unit tests asserting directly on the constructed model's `.temperature` attribute. See
+   AD-46.
+
+Full Python suite after all five fixes: **120 passed, 2 skipped** (three new tests, zero regressions). After
+fix 5, `POST /api/v1/quiz/generate` was verified **live, for real**, using the reporting user's own
+`ANTHROPIC_API_KEY`: a request for a Grade 5 "fractions" quiz returned a genuine, correct, LLM-generated
+multiple-choice quiz with a real `200` — the first fully successful end-to-end LLM response in this project's
+entire history, closing out the "no live LLM call has ever been made" caveat for this specific flow (AD-16's
+caveat still holds for every other AI-calling endpoint and for this project's own sandboxed verification
+environment, which has no API key or network path of its own).
+
+**Verification for the AI-assisted question generation feature:** `./mvnw test` → 24/24 Java tests passing (3 new:
+`AiEngineClientTest.generateQuestions_...`, `QuizControllerTest.generateQuestions_returnsAiEngineClientResponse`,
+`QuizControllerTest.generateQuestions_rejectsMissingTopic`). `npx tsc --noEmit` → no type errors. Full Docker
+Compose rebuild + a real browser session (registered a teacher, opened Create Quiz, clicked "Generate Questions"
+with no topic → saw the client-side validation message; filled in a topic and clicked again → the request reached
+Java, proxied to Python, and came back as a clean `503` surfaced as "AI engine quiz generation request failed" —
+confirmed via the accessibility tree that the Questions section was untouched, not cleared, after the failed
+attempt).
+
+**Student-facing print/export view** (added at the user's request after noticing the Quiz Detail page always
+reveals the correct answer, which made it unsafe to hand directly to students): a new frontend-only route,
+`/quizzes/:quizId/print` (`QuizPrintPage.tsx`), renders the same quiz data with no correct-answer indication at
+all — lettered options (A/B/C/D), a Name/Date header, and a "Print / Save as PDF" button that calls
+`window.print()`. The page itself, plus the app's navbar and the print/back controls, are hidden via Tailwind's
+`print:hidden` utility when actually printed, so only the clean worksheet content ends up on paper or in a saved
+PDF. No backend changes — reuses the existing `GET /api/v1/quizzes/{id}` call. Verified live in the browser: a
+real AI-generated 5-question quiz was saved and opened in this view, confirmed no "Correct"/green-highlight
+markup present anywhere in the rendered output, and confirmed the navbar/controls carry the correct
+`print:hidden` class.
 
 **Note on CORS + Spring Security:** the first CORS wiring attempt (a `WebMvcConfigurer`-based `CorsConfig`) didn't
 work once Spring Security was added — Security's filter chain intercepts the `OPTIONS` preflight request *before*

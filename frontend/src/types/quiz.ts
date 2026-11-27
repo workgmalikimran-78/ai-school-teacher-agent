@@ -30,6 +30,18 @@ export interface QuizCreateRequest {
   questions: QuizQuestion[];
 }
 
+export interface GenerateQuestionsRequest {
+  topic: string;
+  gradeLevel: GradeLevel;
+  subject?: string;
+  questionCount: number;
+}
+
+export interface GenerateQuestionsResponse {
+  suggestedTitle: string;
+  questions: QuizQuestion[];
+}
+
 export interface QuizSummary {
   id: string;
   title: string;

@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { createQuiz } from "../api/quizzes";
+import { createQuiz, generateQuizQuestions } from "../api/quizzes";
 import { extractErrorMessage } from "../api/errors";
 import { GRADE_LEVELS, type GradeLevel, type QuizQuestion } from "../types/quiz";
 
@@ -17,6 +17,11 @@ export function CreateQuizPage() {
   const [questions, setQuestions] = useState<QuizQuestion[]>([emptyQuestion()]);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const [topic, setTopic] = useState("");
+  const [questionCount, setQuestionCount] = useState(5);
+  const [generating, setGenerating] = useState(false);
+  const [generateError, setGenerateError] = useState<string | null>(null);
 
   const updateQuestion = (index: number, updater: (question: QuizQuestion) => QuizQuestion) => {
     setQuestions((current) => current.map((q, i) => (i === index ? updater(q) : q)));
@@ -36,6 +41,43 @@ export function CreateQuizPage() {
       const correctOptionIndex = q.correctOptionIndex >= options.length ? 0 : q.correctOptionIndex;
       return { ...q, options, correctOptionIndex };
     });
+
+  const handleGenerate = async () => {
+    setGenerateError(null);
+
+    if (topic.trim() === "") {
+      setGenerateError("Enter a topic for the AI to generate questions about.");
+      return;
+    }
+
+    const hasManualContent = questions.some(
+      (q) => q.questionText.trim() !== "" || q.options.some((o) => o.trim() !== ""),
+    );
+    if (hasManualContent) {
+      const confirmed = window.confirm(
+        "This will replace the questions below with AI-generated ones. Continue?",
+      );
+      if (!confirmed) return;
+    }
+
+    setGenerating(true);
+    try {
+      const result = await generateQuizQuestions({
+        topic,
+        gradeLevel,
+        subject: subject.trim() === "" ? undefined : subject,
+        questionCount,
+      });
+      setQuestions(result.questions);
+      if (title.trim() === "") {
+        setTitle(result.suggestedTitle);
+      }
+    } catch (err) {
+      setGenerateError(extractErrorMessage(err, "Unable to generate questions. Please try again."));
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -130,6 +172,56 @@ export function CreateQuizPage() {
               className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
             />
           </div>
+        </div>
+
+        <div className="rounded-lg border border-indigo-200 bg-indigo-50 p-6 space-y-4">
+          <div>
+            <h2 className="text-sm font-semibold text-indigo-900">Generate questions with AI</h2>
+            <p className="mt-1 text-sm text-indigo-700">
+              Give a topic and a number of questions, and the AI will draft grade-appropriate multiple-choice
+              questions below — you can still edit or remove any of them before saving.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-[1fr_auto]">
+            <div>
+              <label htmlFor="topic" className="block text-sm font-medium text-slate-700">
+                Topic
+              </label>
+              <input
+                id="topic"
+                placeholder="e.g. Fractions, Photosynthesis, World War II"
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label htmlFor="questionCount" className="block text-sm font-medium text-slate-700">
+                Number of questions
+              </label>
+              <input
+                id="questionCount"
+                type="number"
+                min={1}
+                max={20}
+                value={questionCount}
+                onChange={(e) => setQuestionCount(Number(e.target.value))}
+                className="mt-1 w-24 rounded-md border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {generateError && <p className="text-sm text-red-600">{generateError}</p>}
+
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={generating}
+            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-500 disabled:opacity-60"
+          >
+            {generating ? "Generating..." : "Generate Questions"}
+          </button>
         </div>
 
         <div className="space-y-6">
